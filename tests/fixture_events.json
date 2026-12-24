@@ -1,0 +1,12 @@
+{"lastScan": "2026-12-21T04:00:00+01:00", "events": [
+ {"id":"a1","title":"Zürich Applied AI Club, January","start":"2027-01-14T18:30:00+01:00","city":"Zurich","format":"Meetup","cost":"Free (registration)","free":true,"description":"Opening talk on running large models on modest hardware","url":"https://swissdataevents.ch/events/a1/"},
+ {"id":"a2","title":"Cloud Native Computing Meetup, January","start":"2027-01-27T18:00:00","city":"Zurich","venue":"VSHN, Neugasse 6","format":"Meetup","cost":"Not listed","free":false,"description":"Runtime agent control with OpenTelemetry, then apéro"},
+ {"id":"a3","title":"Red Hat Summit: Connect Switzerland 2027","start":"2027-02-03T09:00:00+01:00","city":"Dübendorf","venue":"The Hall","format":"Conference","cost":"Not listed (registration)","free":false,"description":"Keynotes and tracks on AI, security and infrastructure"},
+ {"id":"a4","title":"GenAI Zürich 2027","start":"2027-02-24T08:00:00+01:00","end":"2027-02-25T18:00:00+01:00","city":"Zurich","venue":"Volkshaus Zürich","format":"Conference","cost":"From CHF 350","free":false,"description":"Two-day summit on production generative AI"},
+ {"id":"a5","title":"IMD KI-Update 2027","start":"2027-03-02T09:00:00+01:00","city":"Dübendorf","venue":"THE HALL","format":"Conference","cost":"CHF 890 (623 per person for teams of five+)","free":false,"description":"German management congress on leading in the AI era"},
+ {"id":"a6","title":"People First, Powered by AI","start":"2027-01-27T14:00:00+01:00","city":"Zurich","format":"Workshop","cost":"Not listed (approval)","free":false,"description":"Afternoon on AI for HR employee requests"},
+ {"id":"a7","title":"AMLD Intelligence Summit 2027","start":"2027-03-09T08:00:00+01:00","city":"Lausanne","format":"Conference","cost":"Not listed","free":false,"description":"Applied machine learning summit at EPFL","topics":["machine learning","LLM","infrastructure"]},
+ {"id":"a8","title":"AI Safety Afternoon Tea","start":"2027-01-19T15:00:00+01:00","city":"Davos","format":"Networking","cost":"CHF 1,200 (1,533 with reception; free for WEF badge holders)","description":"Afternoon on whether AI autonomy can be reversed"},
+ {"id":"a9","title":"Genai Zurich","start":"2027-02-24T09:00:00+01:00","city":"Zurich","format":"Conference","cost":"From CHF 350","description":"duplicate from a second aggregator"},
+ {"id":"b0","title":"Broken record","start":"not-a-date"}
+]}

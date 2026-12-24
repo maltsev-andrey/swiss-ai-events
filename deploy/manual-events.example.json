@@ -1,0 +1,13 @@
+[
+  {
+    "id": "hpc-ai-ac-swiss-2027",
+    "title": "HPC-AI Advisory Council Swiss Conference 2027",
+    "start": "2027-04-26", "end": "2027-04-29", "allDay": true,
+    "city": "Locarno", "venue": "Palexpo Locarno (FEVI)", "format": "Conference",
+    "cost": "From CHF 100", "free": false,
+    "organiser": "CSCS and HPC-AI Advisory Council",
+    "description": "Technical conference on HPC and AI systems hosted by the Swiss National Supercomputing Centre: infrastructure, GPU computing and scientific computing for practitioners.",
+    "url": "https://www.cscs.ch/events",
+    "registrationUrl": "https://www.cscs.ch/events"
+  }
+]

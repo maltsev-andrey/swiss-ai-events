@@ -1,0 +1,6 @@
+{
+  "genai zürich 2027": {"verdict": "GO", "note": "main paid event of Q1"},
+  "amld intelligence summit": {"verdict": "MAYBE", "note": "strongest technical event in CH, but a travel day"},
+  "voxxed days ticino": {"verdict": "SKIP", "note": "same series runs in Zurich on 9 Mar"},
+  "voxxed days cern": {"verdict": "SKIP", "note": "same series runs in Zurich on 9 Mar"}
+}

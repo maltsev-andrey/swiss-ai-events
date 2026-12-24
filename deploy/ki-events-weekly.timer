@@ -1,0 +1,9 @@
+[Unit]
+Description=KI events monitor, weekly digest (Monday)
+
+[Timer]
+OnCalendar=Mon *-*-* 07:40:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

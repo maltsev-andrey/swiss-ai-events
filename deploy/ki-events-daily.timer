@@ -1,0 +1,9 @@
+[Unit]
+Description=KI events monitor, daily collect and alert (Tue-Sun)
+
+[Timer]
+OnCalendar=Tue..Sun *-*-* 07:40:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

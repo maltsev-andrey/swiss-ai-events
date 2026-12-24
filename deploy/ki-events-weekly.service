@@ -1,0 +1,14 @@
+[Unit]
+Description=KI events monitor (weekly run)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=kievents
+WorkingDirectory=/opt/ki-events
+EnvironmentFile=/etc/ki-events/env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/ki-events/venv/bin/python -m kievents.run weekly
+Restart=on-failure
+RestartSec=10
