@@ -170,14 +170,24 @@ def check(args):
             with store.connect() as conn:
                 n = conn.execute("SELECT count(*) AS n FROM events").fetchone()["n"]
                 p = conn.execute("SELECT profile, count(*) AS n FROM event_profile GROUP BY 1").fetchall()
+                try:
+                    sources_health = store.health(conn)
+                except Exception as exc:                 # table missing: schema not migrated
+                    conn.rollback()
+                    sources_health = exc
             line("database", True, f"{n} events; profiles " + (", ".join(f"{r['profile']} {r['n']}" for r in p) or "empty"))
-            now = datetime.now(timezone.utc)
-            for h in store.health(conn):
-                age = (now - h["last_ok"]).total_seconds() / 3600 if h["last_ok"] else None
-                good = age is not None and age < 48
-                line(f"source {h['source']}", good,
-                     (f"last good run {age:.0f} h ago, {h['last_count']} events" if age is not None else "never succeeded")
-                     + (f"; last error: {h['last_error']}" if h["last_error"] else ""))
+            if isinstance(sources_health, Exception):
+                line("schema", False, "source_health table missing, re-run db/schema.sql")
+            elif not sources_health:
+                line("source health", True, "no run recorded yet, run 'takes' once")
+            else:
+                now = datetime.now(timezone.utc)
+                for h in sources_health:
+                    age = (now - h["last_ok"]).total_seconds() / 3600 if h["last_ok"] else None
+                    good = age is not None and age < 48
+                    line(f"source {h['source']}", good,
+                         (f"last good run {age:.0f} h ago, {h['last_count']} events" if age is not None else "never succeeded")
+                         + (f"; last error: {h['last_error']}" if h["last_error"] else ""))
         except Exception as exc:
             line("database", False, str(exc).splitlines()[0][:160] + " (re-run db/schema.sql?)")
 
