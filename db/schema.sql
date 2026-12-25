@@ -71,3 +71,15 @@ INSERT INTO event_profile (dedup_key, profile, score, verdict, breakdown, alerte
 SELECT dedup_key, 'personal', score, verdict, breakdown, alerted_at, digested_at
 FROM events WHERE verdict IS NOT NULL
 ON CONFLICT DO NOTHING;
+
+-- r12: source health, original-language key phrase, notice for events a source stopped listing
+ALTER TABLE events ADD COLUMN IF NOT EXISTS opinion_original text;      -- verified phrase in the source language
+ALTER TABLE events ADD COLUMN IF NOT EXISTS gone_notified_at timestamptz;
+
+CREATE TABLE IF NOT EXISTS source_health (
+    source     text PRIMARY KEY,
+    last_ok    timestamptz,
+    last_run   timestamptz NOT NULL DEFAULT now(),
+    last_count integer,
+    last_error text
+);

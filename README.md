@@ -1,9 +1,9 @@
 # Swiss AI Events
 
-**Automated discovery, filtering and ranking of technical AI events in Switzerland, published to a Telegram channel, with an LLM that is only allowed to quote.**
+**A niche digest of AI infrastructure, MLOps and platform engineering events in Switzerland: collected, filtered and ranked automatically, published to a Telegram channel, with an LLM that is only allowed to quote.**
 
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
-![Tests](https://img.shields.io/badge/tests-23%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-27%20passing-brightgreen)
 ![LLM](https://img.shields.io/badge/LLM-on--prem%20qwen2.5--7b-informational)
 ![Database](https://img.shields.io/badge/database-PostgreSQL-336791)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -25,7 +25,7 @@ Public channel: [t.me/SwissAIEvents](https://t.me/SwissAIEvents)
 | **Hallucination control** | deterministic check in code; a phrase that is not word-for-word in the source is rejected |
 | **Inference** | on-prem, qwen2.5-7b on a Tesla P100 behind a LiteLLM gateway with per-consumer quotas |
 | **Operations** | systemd timers, per-source fault isolation, rate-limit pacing with backoff, preflight `check` command |
-| **Tests** | 23 unit tests, no network needed |
+| **Tests** | 27 unit tests, no network needed |
 
 ## Table of contents
 
@@ -96,6 +96,9 @@ of the model:
 3. A phrase that only describes logistics (keynotes, apéro, poster fair) is rejected as well.
 4. If both attempts fail, the opening clause of the description is used. That outcome is
    stored, so the event is not retried until its text, the model or the prompt changes.
+5. For German and French listings the phrase is selected and verified **in the original
+   language**. Only then is it translated, and the English line is published with the mark
+   "(translated)". A translation is never presented as a verified quote.
 
 In short: **LLM-assisted translation and extractive key-phrase selection with deterministic
 verbatim validation to reduce hallucination risks.** Verdicts, prices, dates and notes never
@@ -143,6 +146,12 @@ When two sources list the same event (same date, same normalised title) the firs
 - **No estimates.** A missing price stays "price not listed".
 - **Event language only when stated.** It is taken from a source field or an explicit phrase
   ("held in German"). It is never inferred from the language of the description.
+- **Scope is deliberate.** This is a niche digest for AI infrastructure and MLOps, not a
+  catalogue of every AI event. A top pick needs a core infrastructure keyword.
+- **Negative keywords are judged on the headline only** (title, topics, organiser). In a full
+  description "policy" may be a reinforcement-learning policy and "lunch" an agenda item.
+- **A vanished event is not republished.** Events a healthy source stops listing drop out of
+  the digests, and the operator is told. A source outage or an empty feed hides nothing.
 - **Every verdict is explainable.** The score breakdown is stored as JSON next to the verdict.
 - **Operator decisions win.** An overrides file pins a verdict by title, per profile.
 - **Emojis only as field markers** in public event cards (date, time, place, cost, links),
@@ -216,12 +225,14 @@ psql "$KIEV_DB_DSN" -c "SELECT started_at, mode, fetched, new_events, llm_calls,
 | 24 Dec 2026 | Format-only phrases rejected, price ranges, comma-tolerant matching. |
 | 24 Dec 2026 | Second source (EPFL Memento), manual source, source registry with fault isolation. |
 | 24 Dec 2026 | Strict rule for university calendars. Unattended operation started. |
+| 24 Dec 2026 | 1.0.1 after an external code review: phrases verified in the original language, stale events hidden, safe message splitting. |
 
 See [CHANGELOG.md](CHANGELOG.md) for details.
 
 ## Roadmap
 
-- Early-bird deadline alerts and change detection (cancelled or moved events)
+- Early-bird deadline alerts; detection of changed dates, prices and venues
+- A hand-labelled test set to measure precision and recall of the rubric
 - More sources where a feed or API exists
 - Web calendar view and ICS export of top picks
 - Larger local model for phrase selection, keeping the verbatim check

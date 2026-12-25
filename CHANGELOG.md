@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.0.1 (24 Dec 2026)
+
+Fixes from an external review of 1.0.0.
+
+- **Verification of translated phrases.** The key phrase of a German or French listing was
+  checked against the model's own translation. It is now selected and verified in the original
+  language, translated afterwards, and published with the mark "(translated)".
+- **Stale events.** Events that a healthy source no longer lists are left out of digests and
+  alerts, and the operator gets a private notice for recommended ones. Source health is
+  recorded per run; an outage or an empty feed is treated as a failure, not as cancellations.
+- **Message splitting.** A long block is split at line ends, never inside an entry, so a
+  message can no longer end inside an HTML tag.
+- **Announced markers.** Only events actually published in a digest are marked as announced.
+  Events are announced once, when they enter the digest window.
+- **Counts.** The "more" figure in the digest header equals the number of listed events.
+- **Negative keywords** are applied to title, topics and organiser, not to the full description.
+- Channel scope stated: AI infrastructure, MLOps and platform engineering.
+
 ## 1.0.0 (24 Dec 2026)
 
 First public release. The pipeline has been running unattended since this date.

@@ -16,6 +16,13 @@ def _text(ev):
     return " ".join(p for p in parts if p).lower().replace("-", " ").replace("\u2011", " ")
 
 
+def _headline(ev):
+    """Title, topics and organiser. Negative keywords are judged here only: in a full description
+    "policy" may be a reinforcement-learning policy and "lunch" an agenda item."""
+    parts = [ev.get("title"), " ".join(ev.get("topics") or []), ev.get("organiser")]
+    return " ".join(p for p in parts if p).lower().replace("-", " ").replace("\u2011", " ")
+
+
 def _location(ev):
     place = " ".join(p for p in (ev.get("city"), ev.get("venue")) if p).lower()
     if not place:
@@ -44,7 +51,7 @@ def score(ev, profile="personal"):
     personal: topic + cost + location + format, with the budget and travel rules.
     public:   topic + format only. Price and distance are the reader's own business."""
     text = _text(ev)
-    core, neg = _hits(text, R.CORE), _hits(text, R.NEG)
+    core, neg = _hits(text, R.CORE), _hits(_headline(ev), R.NEG)
     good = [g for g in _hits(text, R.GOOD) if not any(g in c for c in core)]   # no double count
     topic = min(R.TOPIC_CAP, len(core) * R.TOPIC_CORE + len(good) * R.TOPIC_GOOD) + len(neg) * R.TOPIC_NEG
 

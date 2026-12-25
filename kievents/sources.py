@@ -20,6 +20,11 @@ def collect_all(now=None):
             log.error("source %s failed: %s", mod.SOURCE, exc)
             report[mod.SOURCE] = f"FAILED: {str(exc)[:120]}"
             continue
+        if not batch and mod.SOURCE != collect_manual.SOURCE:
+            # an empty feed is an outage, not "every event was cancelled"
+            log.error("source %s returned no events", mod.SOURCE)
+            report[mod.SOURCE] = "FAILED: empty result"
+            continue
         kept = 0
         for ev in batch:
             if ev["dedup_key"] not in seen:
@@ -28,3 +33,7 @@ def collect_all(now=None):
                 kept += 1
         report[mod.SOURCE] = f"{kept} kept of {len(batch)}"
     return events, report
+
+
+def is_ok(status):
+    return not str(status).startswith("FAILED")

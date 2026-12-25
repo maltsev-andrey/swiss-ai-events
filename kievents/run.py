@@ -93,9 +93,10 @@ def dry_run(args):
         if ev["verdict"] == "SKIP":
             continue
         if args.llm and calls < config.LLM_MAX_CALLS:
-            ev["description_en"], ev["opinion"], src = expert.write(ev, ev["verdict"], ev["breakdown"])
+            ev["description_en"], ev["opinion"], src, ev["opinion_original"] = expert.write(
+                ev, ev["verdict"], ev["breakdown"])
             calls += 1
-            failed += src == "template"
+            failed += not src.startswith("llm:")
         else:
             ev["opinion"] = expert.template_opinion(ev["verdict"], ev["breakdown"], ev)
     for c in _render(rows, args.profile, now, analysed):
@@ -170,6 +171,13 @@ def check(args):
                 n = conn.execute("SELECT count(*) AS n FROM events").fetchone()["n"]
                 p = conn.execute("SELECT profile, count(*) AS n FROM event_profile GROUP BY 1").fetchall()
             line("database", True, f"{n} events; profiles " + (", ".join(f"{r['profile']} {r['n']}" for r in p) or "empty"))
+            now = datetime.now(timezone.utc)
+            for h in store.health(conn):
+                age = (now - h["last_ok"]).total_seconds() / 3600 if h["last_ok"] else None
+                good = age is not None and age < 48
+                line(f"source {h['source']}", good,
+                     (f"last good run {age:.0f} h ago, {h['last_count']} events" if age is not None else "never succeeded")
+                     + (f"; last error: {h['last_error']}" if h["last_error"] else ""))
         except Exception as exc:
             line("database", False, str(exc).splitlines()[0][:160] + " (re-run db/schema.sql?)")
 
@@ -226,6 +234,8 @@ def pipeline(args):
         try:
             events, src_report = sources.collect_all()
             log.info("sources: %s", src_report)
+            store.save_health(conn, src_report)
+            conn.commit()
             if not events:
                 raise RuntimeError(f"no events from any source: {src_report}")
             stats["fetched"] = len(events)
@@ -240,8 +250,8 @@ def pipeline(args):
             conn.commit()
 
             for row in store.needs_opinion(conn, config.HORIZON_DAYS, expert.source_tag(), expert.lead_tag())[:config.LLM_MAX_CALLS]:
-                desc, op, src = expert.write(row, None, {})
-                store.save_opinion(conn, row["dedup_key"], desc, op, src, row["content_hash"])
+                desc, op, src, original = expert.write(row, None, {})
+                store.save_opinion(conn, row["dedup_key"], desc, op, src, row["content_hash"], original)
                 stats["llm_calls"] += 1
                 stats["llm_failed"] += not src.startswith("llm:")
                 conn.commit()                  # keep finished phrases if a later call fails
@@ -257,19 +267,27 @@ def pipeline(args):
                         chunks = report.digest(rows, now, unseen)
                     stats["sent"] += report.send(chunks, chat_id)
                     store.mark(conn, "digested_at", [r["dedup_key"] for r in rows], profile)
-                    store.mark_all_go_alerted(conn, profile)
+                    # only what was actually published counts as announced
+                    store.mark(conn, "alerted_at", [r["dedup_key"] for r in rows if r["verdict"] == "GO"], profile)
                 elif profile == "public":      # daily: one card per newly listed top pick
-                    fresh = store.unalerted_go(conn, profile, seen_within_days=3)[:config.PUBLIC_ALERTS_PER_RUN]
+                    fresh = store.unalerted_go(conn, profile, within_days=config.PUBLIC_HORIZON_DAYS)
+                    fresh = fresh[:config.PUBLIC_ALERTS_PER_RUN]
                     for ev in fresh:
                         stats["sent"] += report.send(report.chunk([report.public_card(ev)]), chat_id)
                         store.mark(conn, "alerted_at", [ev["dedup_key"]], profile)
                         conn.commit()
                 else:                          # daily, personal
-                    fresh = store.unalerted_go(conn, profile)
+                    fresh = store.unalerted_go(conn, profile, within_days=config.HORIZON_DAYS)
                     if fresh:
                         stats["sent"] += report.send(report.alert(fresh), chat_id)
                         store.mark(conn, "alerted_at", [r["dedup_key"] for r in fresh], profile)
                 conn.commit()
+            if mode != "takes" and config.TG_PRIVATE_CHAT_ID and args.only != "public":
+                gone = store.gone_go_events(conn)
+                if gone:
+                    stats["sent"] += report.send(report.gone_notice(gone), config.TG_PRIVATE_CHAT_ID)
+                    store.mark_gone_notified(conn, [r["dedup_key"] for r in gone])
+                    conn.commit()
             store.log_run(conn, mode, **stats)
             conn.commit()
         except Exception as exc:

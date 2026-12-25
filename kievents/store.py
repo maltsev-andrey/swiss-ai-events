@@ -44,10 +44,49 @@ def save_verdict(conn, key, profile, score, verdict, breakdown):
         (key, profile, score, verdict, json.dumps(breakdown)))
 
 
-def save_opinion(conn, key, description_en, opinion, source, content_hash):
+def save_opinion(conn, key, description_en, opinion, source, content_hash, original=None):
     conn.execute("UPDATE events SET description_en = %s, opinion = %s, opinion_source = %s, "
-                 "opinion_hash = %s WHERE dedup_key = %s",
-                 (description_en, opinion, source, content_hash, key))
+                 "opinion_hash = %s, opinion_original = %s WHERE dedup_key = %s",
+                 (description_en, opinion, source, content_hash, original, key))
+
+
+def save_health(conn, report):
+    """report: {source: status string}. last_ok moves only on success."""
+    for source, status in report.items():
+        ok = not str(status).startswith("FAILED")
+        count = int(str(status).split()[0]) if ok and str(status).split()[0].isdigit() else None
+        conn.execute(
+            "INSERT INTO source_health (source, last_ok, last_run, last_count, last_error) "
+            "VALUES (%s, CASE WHEN %s THEN now() END, now(), %s, %s) "
+            "ON CONFLICT (source) DO UPDATE SET last_run = now(), "
+            "last_ok = CASE WHEN %s THEN now() ELSE source_health.last_ok END, "
+            "last_count = COALESCE(EXCLUDED.last_count, source_health.last_count), "
+            "last_error = EXCLUDED.last_error",
+            (source, ok, count, None if ok else str(status)[:200], ok))
+
+
+# An event counts as listed while its source saw it within GRACE of that source's last good run.
+# One missed daily run is tolerated; a source outage never hides anything, because last_ok
+# does not move while the source fails.
+_LISTED = ("AND e.last_seen >= COALESCE((SELECT h.last_ok FROM source_health h WHERE h.source = e.source), "
+           "e.last_seen) - interval '36 hours' ")
+
+
+def gone_go_events(conn, profile="personal"):
+    """Future GO events that a healthy source no longer lists and that were not reported yet."""
+    return conn.execute(
+        _JOIN + "WHERE p.verdict = 'GO' AND e.start_ts >= now() AND e.gone_notified_at IS NULL "
+        "AND e.last_seen < COALESCE((SELECT h.last_ok FROM source_health h WHERE h.source = e.source), "
+        "e.last_seen) - interval '36 hours' ORDER BY e.start_ts", (profile,)).fetchall()
+
+
+def mark_gone_notified(conn, keys):
+    if keys:
+        conn.execute("UPDATE events SET gone_notified_at = now() WHERE dedup_key = ANY(%s)", (list(keys),))
+
+
+def health(conn):
+    return conn.execute("SELECT * FROM source_health ORDER BY source").fetchall()
 
 
 _JOIN = ("SELECT e.*, p.score, p.verdict, p.breakdown, p.alerted_at, p.digested_at "
@@ -57,7 +96,7 @@ _JOIN = ("SELECT e.*, p.score, p.verdict, p.breakdown, p.alerted_at, p.digested_
 def upcoming(conn, days, profile):
     return conn.execute(
         _JOIN + "WHERE e.start_ts >= now() - interval '1 day' "
-        "AND e.start_ts < now() + make_interval(days => %s) ORDER BY e.start_ts",
+        "AND e.start_ts < now() + make_interval(days => %s) " + _LISTED + "ORDER BY e.start_ts",
         (profile, days)).fetchall()
 
 
@@ -76,14 +115,14 @@ def needs_opinion(conn, days, tag, lead_tag=None):
         (days, tag, lead_tag or tag)).fetchall()
 
 
-def unalerted_go(conn, profile, seen_within_days=None):
-    """New GO events not yet announced. seen_within_days keeps a profile that was added later
-    from announcing the whole backlog."""
-    sql = _JOIN + "WHERE p.verdict = 'GO' AND p.alerted_at IS NULL AND e.start_ts >= now() "
+def unalerted_go(conn, profile, within_days=None):
+    """GO events not yet announced and still listed. within_days limits it to events starting
+    inside the digest window, so each one is announced once, when it comes into view."""
+    sql = _JOIN + "WHERE p.verdict = 'GO' AND p.alerted_at IS NULL AND e.start_ts >= now() " + _LISTED
     args = [profile]
-    if seen_within_days is not None:
-        sql += "AND e.first_seen >= now() - make_interval(days => %s) "
-        args.append(seen_within_days)
+    if within_days is not None:
+        sql += "AND e.start_ts < now() + make_interval(days => %s) "
+        args.append(within_days)
     return conn.execute(sql + "ORDER BY e.start_ts", args).fetchall()
 
 
@@ -92,11 +131,6 @@ def mark(conn, column, keys, profile):
     if keys:
         conn.execute(f"UPDATE event_profile SET {column} = now() "
                      "WHERE profile = %s AND dedup_key = ANY(%s)", (profile, list(keys)))
-
-
-def mark_all_go_alerted(conn, profile):
-    conn.execute("UPDATE event_profile SET alerted_at = now() "
-                 "WHERE profile = %s AND verdict = 'GO' AND alerted_at IS NULL", (profile,))
 
 
 def log_run(conn, mode, **kw):

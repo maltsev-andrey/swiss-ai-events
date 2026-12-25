@@ -20,7 +20,7 @@ from . import rubric as R
 from .normalize import polish
 
 log = logging.getLogger("kievents.expert")
-PROMPT_VERSION = "p4"
+PROMPT_VERSION = "p5"
 
 SYSTEM = (
     "You are a senior AI engineer with long hands-on experience in LLM infrastructure, GPU "
@@ -36,10 +36,22 @@ Event description:
 Task: from the description, copy the ONE phrase that matters most to this reader: the concrete
 technical subject: a named talk, technology, method or track. Prefer the words that say WHAT is
 covered over words about the format of the day (keynotes, networking, apéro, poster fair, demos).
-Copy it word for word, 6 to 24 consecutive words, exactly as written. Do not rephrase, shorten,
-merge or add words. Do not start or end in the middle of a list.
-{translate}
-Return JSON: {keys}"""
+Copy it word for word, 6 to 24 consecutive words, exactly as written, in the language of the
+description. Do not translate, rephrase, shorten, merge or add words. Do not start or end in the
+middle of a list.
+
+Return JSON: {{"phrase": "..."}}"""
+
+TRANSLATE = """Translate into English. Be literal. Add nothing, drop nothing, keep names, numbers,
+dates and technical terms exactly.
+
+Description:
+\"\"\"{description}\"\"\"
+
+Phrase:
+\"\"\"{phrase}\"\"\"
+
+Return JSON: {{"description_en": "...", "phrase_en": "..."}}"""
 
 _NON_ENGLISH = re.compile(
     r"\b(der|die|das|und|mit|für|von|eine[rnms]?|nicht|wird|sich|über|les|des|une|pour|avec|dans|"
@@ -141,42 +153,67 @@ def _post(body):
     raise RuntimeError("gateway still rate-limited after 4 attempts")
 
 
+def _translate(description, phrase):
+    """English rendering of the description and of an already verified phrase.
+    Returns (description_en, phrase_en) or (None, None). A translation is never 'verified':
+    callers must label it."""
+    try:
+        raw = _post({"model": config.LLM_MODEL, "temperature": 0.0, "max_tokens": 500,
+                     "messages": [{"role": "system", "content": "You are a careful technical translator. "
+                                   "Reply with one JSON object and nothing else."},
+                                  {"role": "user", "content": TRANSLATE.format(
+                                      description=description[:1500], phrase=phrase)}]})
+        data = _extract_json(raw) or {}
+        desc = re.sub(r"\s+", " ", str(data.get("description_en") or "")).strip()
+        ph = re.sub(r"\s+", " ", str(data.get("phrase_en") or "")).strip()
+        if desc and ph and len(ph.split()) <= 3 * max(4, len(phrase.split())):
+            return desc, polish(ph)
+    except Exception as exc:
+        log.warning("translation failed (%s)", exc)
+    return None, None
+
+
 def write(ev, verdict, breakdown):
-    """Return (description_en, key_point, source)."""
+    """Return (description_en, key_point, source, original_phrase).
+
+    The phrase is always selected from, and verified against, the ORIGINAL description.
+    For a non-English listing the verified phrase is then translated; original_phrase holds the
+    verified source wording and key_point the English rendering, which must be shown as a
+    translation. For an English listing original_phrase is None and key_point is the quote."""
     source_desc = ev.get("description") or ""
-    fallback = (source_desc or None, template_opinion(verdict, breakdown, ev), "template")
+    fallback = (source_desc or None, template_opinion(verdict, breakdown, ev), "template", None)
     if not (config.LLM_URL and config.LLM_KEY) or not source_desc:
         return fallback
     english = is_english(source_desc)
-    translate = "" if english else (
-        "The description is not in English. First translate it faithfully into English as "
-        "\"description_en\" (max 45 words, no added facts). Then copy the phrase from your translation.\n")
-    keys = '{"phrase": "..."}' if english else '{"description_en": "...", "phrase": "..."}'
     messages = [
         {"role": "system", "content": SYSTEM},
         {"role": "user", "content": USER.format(profile=R.PROFILE, title=ev.get("title"),
-                                                description=source_desc[:1500], translate=translate, keys=keys)},
+                                                description=source_desc[:1500])},
     ]
     try:
         for _attempt in (1, 2):
             raw = _post({"model": config.LLM_MODEL, "temperature": 0.0, "max_tokens": 260,
                          "messages": messages})
-            data = _extract_json(raw) or {}
-            desc = source_desc if english else re.sub(r"\s+", " ", str(data.get("description_en") or "")).strip()
-            phrase = str(data.get("phrase") or "")
-            if desc and is_verbatim(phrase, desc) and is_substantive(phrase):
-                return desc, _tidy(_as_written(phrase, desc)), source_tag()
-            if desc and is_verbatim(phrase, desc):
+            phrase = str((_extract_json(raw) or {}).get("phrase") or "")
+            if is_verbatim(phrase, source_desc) and is_substantive(phrase):
+                quote = _tidy(_as_written(phrase, source_desc))
+                if english:
+                    return source_desc, quote, source_tag(), None
+                desc_en, phrase_en = _translate(source_desc, quote.rstrip("."))
+                if desc_en:
+                    return desc_en, phrase_en, source_tag(), quote
+                return source_desc, quote, source_tag(), None      # untranslated, still verbatim
+            if is_verbatim(phrase, source_desc):
                 why = ("that phrase only describes the format of the event. Copy the phrase that names "
                        "the technical subject instead, word for word.")
             else:
                 why = ("the phrase is not a word-for-word copy of consecutive words from the description. "
-                       "Copy 6 to 24 consecutive words exactly.")
+                       "Copy 6 to 24 consecutive words exactly, in the original language.")
             log.info("phrase rejected for %r: %s (%r)", ev.get("title"), why.split(".")[0], phrase[:80])
             messages += [{"role": "assistant", "content": raw},
                          {"role": "user", "content": "Rejected: " + why}]
         log.warning("no usable phrase for %r after two attempts, using the description lead", ev.get("title"))
-        return fallback[0], fallback[1], lead_tag()
+        return fallback[0], fallback[1], lead_tag(), None
     except Exception as exc:
         log.warning("key point failed for %r (%s), using the description lead", ev.get("title"), exc)
         return fallback

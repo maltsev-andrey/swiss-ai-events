@@ -9,6 +9,7 @@ Every fact shown comes from the source record. The key phrase is a verbatim quot
 description, shown in bold inside it or on its own line."""
 import html
 import logging
+import re
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -23,6 +24,7 @@ ZRH = ZoneInfo("Europe/Zurich")
 UTC = ZoneInfo("UTC")
 TG_LIMIT = 4000
 BRAND = "Swiss AI Events"
+TAGLINE = "AI infrastructure, MLOps and platform engineering"
 
 
 def _e(s):
@@ -127,6 +129,13 @@ def _translated(ev):
     return bool(ev.get("description_en")) and ev.get("description_en") != ev.get("description")
 
 
+def _key_point(ev):
+    """Key phrase for display. A translated phrase is labelled: only the original wording was verified."""
+    if not ev.get("opinion"):
+        return ""
+    return ev["opinion"] + (" (translated)" if ev.get("opinion_original") else "")
+
+
 # ---------------------------------------------------------------- personal (private chat)
 def block(ev, full=True, compact=False):
     title = _e(ev["title"])
@@ -137,7 +146,7 @@ def block(ev, full=True, compact=False):
     if full:
         if compact:
             if ev.get("opinion"):
-                lines.append(f"<i>Key point:</i> {_e(ev['opinion'])}")
+                lines.append(f"<i>Key point:</i> {_e(_key_point(ev))}")
         else:
             desc = _description(ev)
             if desc:
@@ -224,8 +233,10 @@ def public_card(ev):
     if desc:
         lines.append("")
         lines.append(desc)
+        if ev.get("opinion_original"):
+            lines.append(f"<i>Key point:</i> {_e(_key_point(ev))}")
         if _translated(ev):
-            lines.append("<i>Summary translated into English.</i>")
+            lines.append("<i>Machine translation of the original listing.</i>")
     extra = notes.build(ev, ev.get("breakdown") or {}, personal=False)
     if extra:
         lines.append(f"<i>Note:</i> {_e('; '.join(extra))}")
@@ -251,7 +262,7 @@ def _public_line(ev):
            _link(ev.get("registration_url") or ev.get("url") or "", ev["title"])
            if (ev.get("registration_url") or ev.get("url")) else _e(ev["title"])]
     if ev.get("opinion"):
-        out.append(_e(ev["opinion"]))
+        out.append(_e(_key_point(ev)))
     return "\n".join(out)
 
 
@@ -261,13 +272,14 @@ def public_digest(events, today, analysed=None):
     top = [e for e in events if e["verdict"] == "GO"]
     more = [e for e in events if e["verdict"] == "MAYBE"]
     today = today.astimezone(ZRH)
-    head = [f"<b>{BRAND} | Weekly Digest</b>", f"{today:%d %B %Y}"]
+    listed, hidden = more[:25], max(0, len(more) - 25)
+    head = [f"<b>{BRAND} | Weekly Digest</b>", TAGLINE, f"{today:%d %B %Y}"]
     stats = []
     if analysed:
         stats.append(f"{analysed} events analysed")
     stats.append(f"{len(top)} top picks")
-    if more:
-        stats.append(f"{len(more)} more")
+    if listed:
+        stats.append(f"{len(listed)} more")
     head.append(" · ".join(stats) + f" · next {config.PUBLIC_HORIZON_DAYS} days")
     parts = ["\n".join(head)]
     order = [c[0] for c in R.CATEGORIES] + [R.DEFAULT_CATEGORY[0]]
@@ -279,29 +291,62 @@ def public_digest(events, today, analysed=None):
         parts.extend(_public_line(ev) for ev in groups[name])
     if more:
         rows = ["<b>Also coming up</b>", ""]
-        for ev in more[:25]:
+        for ev in listed:
             s, _e2, _m = _span(ev)
             place = ev.get("city") or ("Online" if ev.get("online") else "TBA")
             target = ev.get("registration_url") or ev.get("url")
             name = _link(target, ev["title"]) if target else _e(ev["title"])
             rows.append(f"{s:%d %b} · {_e(place)} · {name}")
+        if hidden:
+            rows.append(f"and {hidden} further events on the source sites")
         parts.append("\n".join(rows))
     from .sources import LABELS
     used = list(dict.fromkeys(LABELS.get(e.get("source"), e.get("source")) for e in top + more if e.get("source")))
-    parts.append("Collected automatically. Lines under the titles are quoted from the event listing. "
+    parts.append("Collected automatically. Lines under the titles are quoted from the event listing; "
+                 "lines marked (translated) are machine translations of such a quote. "
                  f"Sources: {', '.join(used) or 'swissdataevents.ch'}. "
                  "Check details with the organiser before registering.")
     return chunk(parts)
 
 
+def gone_notice(events):
+    """Private notice: events that were recommended and that their source no longer lists."""
+    parts = [f"<b>{BRAND} | no longer listed</b>\nThese recommended events have disappeared from their "
+             "source. They may be cancelled, moved or renamed. Check the organiser page."]
+    for ev in events:
+        target = ev.get("registration_url") or ev.get("url")
+        name = _link(target, ev["title"]) if target else _e(ev["title"])
+        parts.append(f"<b>{_e(_when(ev))}</b>  {name}\n{_e(_where(ev))}")
+    return chunk(parts)
+
+
 # ---------------------------------------------------------------- transport
-def chunk(parts):
-    out, cur = [], ""
-    for p in parts:
-        if cur and len(cur) + len(p) + 2 > TG_LIMIT:
-            out.append(cur)
+def _split_lines(part):
+    """Split one over-long part at line ends. Every line here is a self-contained piece of HTML,
+    so a message never ends inside a tag."""
+    pieces, cur = [], ""
+    for line in part.split("\n"):
+        if len(line) > TG_LIMIT:                         # pathological single line: drop markup, cut
+            line = html.escape(html.unescape(re.sub(r"<[^>]+>", "", line)), quote=False)[:TG_LIMIT - 3] + "..."
+        if cur and len(cur) + len(line) + 1 > TG_LIMIT:
+            pieces.append(cur)
             cur = ""
-        cur = f"{cur}\n\n{p}" if cur else p[:TG_LIMIT]
+        cur = f"{cur}\n{line}" if cur else line
+    if cur:
+        pieces.append(cur)
+    return pieces
+
+
+def chunk(parts):
+    """Join parts into messages of at most TG_LIMIT characters. Parts are kept whole; a part
+    longer than a message is split at line ends, never inside an entry."""
+    out, cur = [], ""
+    for part in parts:
+        for p in ([part] if len(part) <= TG_LIMIT else _split_lines(part)):
+            if cur and len(cur) + len(p) + 2 > TG_LIMIT:
+                out.append(cur)
+                cur = ""
+            cur = f"{cur}\n\n{p}" if cur else p
     if cur:
         out.append(cur)
     return out

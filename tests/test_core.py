@@ -111,8 +111,8 @@ def test_selector_retries_429_and_rejects_invented_phrase(monkeypatch):
     monkeypatch.setattr(expert.requests, "post", lambda *a, **k: (calls.append(1), Resp(*replies[len(calls) - 1]))[1])
     ev = _events()["a2"]
     _, verdict, b = scoring.score(ev)
-    desc, point, src = expert.write(ev, verdict, b)
-    assert len(calls) == 3 and src == expert.source_tag()
+    desc, point, src, original = expert.write(ev, verdict, b)
+    assert len(calls) == 3 and src == expert.source_tag() and original is None
     assert point == "Runtime agent control with OpenTelemetry." and desc == ev["description"]
 
 
@@ -127,7 +127,7 @@ def test_selector_falls_back_to_description_lead(monkeypatch):
         def json(self): return {"choices": [{"message": {"content": '{"phrase": "GPU optimizations from scientific computing"}'}}]}
     monkeypatch.setattr(expert.requests, "post", lambda *a, **k: Resp())
     ev = _events()["a3"]
-    desc, point, src = expert.write(ev, "GO", {})
+    desc, point, src, _orig = expert.write(ev, "GO", {})
     assert src == expert.lead_tag() and point == "Keynotes and tracks on AI, security and infrastructure."
 
 
@@ -325,3 +325,63 @@ def test_university_seminar_without_core_topic_is_skipped():
     assert scoring.score(ev, "public")[1] == "SKIP" and scoring.score(ev, "personal")[1] == "SKIP"
     same_text_other_source = dict(ev, source="swissdataevents")
     assert scoring.score(same_text_other_source, "public")[1] == "MAYBE"
+
+
+def test_non_english_phrase_is_verified_against_the_original(monkeypatch):
+    from kievents import config
+    monkeypatch.setattr(config, "LLM_URL", "http://gw"); monkeypatch.setattr(config, "LLM_KEY", "k")
+    monkeypatch.setattr(config, "LLM_RPM", 6000); monkeypatch.setattr(expert.time, "sleep", lambda s: None)
+    german = ("Der Kurs zeigt, wie produktive agentische LLM-Systeme mit Hybrid-Search RAG und einer "
+              "Evaluationspipeline auf Kubernetes betrieben werden und was das für die Teams bedeutet.")
+    replies = [
+        '{"phrase": "production agentic LLM systems with hybrid-search RAG on Kubernetes"}',     # English: not in source
+        '{"phrase": "produktive agentische LLM-Systeme mit Hybrid-Search RAG und einer Evaluationspipeline auf Kubernetes"}',
+        '{"description_en": "The course shows how production agentic LLM systems are run.", "phrase_en": "production agentic LLM systems with hybrid-search RAG and an evaluation pipeline on Kubernetes"}',
+    ]
+
+    class Resp:
+        status_code, headers = 200, {}
+        def __init__(self, c): self._c = c
+        def raise_for_status(self): pass
+        def json(self): return {"choices": [{"message": {"content": self._c}}]}
+    calls = []
+    monkeypatch.setattr(expert.requests, "post", lambda *a, **k: (calls.append(1), Resp(replies[len(calls) - 1]))[1])
+    ev = dict(_events()["a1"], description=german)
+    desc, point, src, original = expert.write(ev, "GO", {})
+    assert len(calls) == 3 and src == expert.source_tag()
+    assert original.startswith("Produktive agentische LLM-Systeme") and original.rstrip(".").lower() in german.lower()
+    assert point.startswith("Production agentic LLM systems") and desc.startswith("The course shows")
+    shown = dict(ev, opinion=point, opinion_original=original, description_en=desc,
+                 verdict="GO", breakdown=scoring.score(ev, "public")[2])
+    assert "(translated)" in report._public_line(shown)
+    assert "(translated)" not in report._public_line(dict(shown, opinion_original=None))
+
+
+def test_messages_are_split_between_entries_never_inside_one():
+    rows = ["<b>Also coming up</b>", ""] + [
+        f'{i:02d} Jan · Zurich · <a href="https://example.org/a/very/long/registration/url/{i}/{"x" * 90}">Event number {i} with a long title</a>'
+        for i in range(1, 60)]
+    chunks = report.chunk(["head", "\n".join(rows), "footer"])
+    assert len(chunks) >= 2 and all(len(c) <= 4096 for c in chunks)
+    for c in chunks:
+        assert c.count("<a ") == c.count("</a>") and c.count("<b>") == c.count("</b>")
+    assert sum(c.count("<a ") for c in chunks) == 59
+
+
+def test_negative_keywords_apply_to_the_headline_only():
+    ev = dict(_events()["a3"], description="Tracks on infrastructure and Kubernetes. Lunch included. "
+              "One talk covers the scheduling policy of the GPU cluster and regulatory logging.")
+    _, verdict, b = scoring.score(ev, "public")
+    assert verdict == "GO" and b["against"] == []
+    titled = dict(ev, title="Leadership lunch on AI policy")
+    assert scoring.score(titled, "public")[2]["against"] != []
+
+
+def test_empty_feed_is_an_outage_not_a_mass_cancellation(monkeypatch):
+    from kievents import collect_epfl, collect_manual, collect_sde, sources
+    monkeypatch.setattr(collect_sde, "fetch", lambda: {"events": []})
+    monkeypatch.setattr(collect_manual, "fetch", lambda: [])
+    monkeypatch.setattr(collect_epfl, "fetch", lambda: EPFL)
+    events, rep = sources.collect_all(now=NOW)
+    assert rep["swissdataevents"].startswith("FAILED") and not sources.is_ok(rep["swissdataevents"])
+    assert sources.is_ok(rep["manual"]) and sources.is_ok(rep["epfl-memento"]) and len(events) == 1
